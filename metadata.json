@@ -1,0 +1,5 @@
+{
+  "name": "AI Resume Analyzer & Predictor",
+  "description": "An AI-powered tool that analyzes resumes to predict job roles, calculate ATS scores, extract skills, and provide improvement suggestions.",
+  "requestFramePermissions": []
+}

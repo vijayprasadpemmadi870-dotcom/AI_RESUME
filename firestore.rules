@@ -1,0 +1,111 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (matches auth.uid)
+    // Fields:
+    //   - uid: string (required)
+    //   - displayName: string (optional)
+    //   - email: string (required, email format)
+    //   - photoURL: string (optional, uri format)
+    //   - createdAt: timestamp (required)
+    //
+    // Collection: users/{userId}/analyses
+    // Document ID: {analysisId}
+    // Fields:
+    //   - userId: string (required, matches parent userId)
+    //   - predicted_role: string (required)
+    //   - score: number (required, 0-100)
+    //   - skills: list (required)
+    //   - suggestions: list (required)
+    //   - confidence: number (required)
+    //   - keywords: list (required)
+    //   - createdAt: timestamp (required)
+    //   - fileName: string (optional)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidEmail(email) {
+      return email is string && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string && (url.matches("^https://.*") || url.matches("^http://.*"));
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+    function isValidUser(data) {
+      return hasRequiredFields(['uid', 'email', 'createdAt']) &&
+             hasOnlyAllowedFields(['uid', 'displayName', 'email', 'photoURL', 'createdAt']) &&
+             data.uid == request.auth.uid &&
+             isValidEmail(data.email) &&
+             (data.displayName == null || data.displayName is string) &&
+             (data.photoURL == null || isValidUrl(data.photoURL)) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidAnalysis(data, userId) {
+      return hasRequiredFields(['userId', 'predicted_role', 'score', 'skills', 'suggestions', 'confidence', 'keywords', 'createdAt']) &&
+             hasOnlyAllowedFields(['userId', 'predicted_role', 'score', 'skills', 'suggestions', 'confidence', 'keywords', 'createdAt', 'fileName']) &&
+             data.userId == userId &&
+             data.userId == request.auth.uid &&
+             data.predicted_role is string &&
+             data.score is number && data.score >= 0 && data.score <= 100 &&
+             data.skills is list &&
+             data.suggestions is list &&
+             data.confidence is number &&
+             data.keywords is list &&
+             data.createdAt is timestamp &&
+             (data.fileName == null || data.fileName is string);
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && 
+                      request.resource.data.uid == resource.data.uid &&
+                      request.resource.data.createdAt == resource.data.createdAt;
+
+      match /analyses/{analysisId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidAnalysis(request.resource.data, userId);
+        allow delete: if isOwner(userId);
+        // Analyses are typically immutable after creation in this app
+        allow update: if false;
+      }
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
